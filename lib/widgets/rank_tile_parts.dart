@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
 
-/// 榜单名次数字：第一名品牌色、前三名金色，其余灰色；保留排行榜的斜体加粗。
+/// 榜单名次章：第一名实心品牌色，前三名浅金底，其余灰色纯数字。
 class RankNumber extends StatelessWidget {
   const RankNumber({super.key, required this.rank});
 
@@ -10,28 +10,45 @@ class RankNumber extends StatelessWidget {
 
   Color _color(AppColors colors) {
     if (rank == 1) {
-      return colors.brand;
+      return colors.brandStrong;
     }
     if (rank <= 3) {
-      return colors.rankGold;
+      return colors.goldText;
     }
     return colors.textTertiary;
   }
 
   @override
   Widget build(BuildContext context) {
+    final AppColors colors = context.colors;
+    final bool top = rank <= 3;
+    final Color background = rank == 1
+        ? colors.brandStrong
+        : top
+        ? colors.goldSoft
+        : Colors.transparent;
+    final Color foreground = rank == 1 ? colors.onBrand : _color(colors);
     return SizedBox(
       width: 34,
-      child: Text(
-        '$rank',
-        textAlign: TextAlign.center,
-        style: TextStyle(
-          fontSize: rank <= 3 ? 24 : 20,
-          height: 1,
-          fontWeight: FontWeight.w800,
-          fontStyle: FontStyle.italic,
-          color: _color(context.colors),
-          letterSpacing: -0.5,
+      child: Center(
+        child: Container(
+          width: 28,
+          height: 28,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: background,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(
+            '$rank',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: top ? 13.5 : 13,
+              height: 1,
+              fontWeight: FontWeight.w800,
+              color: foreground,
+            ),
+          ),
         ),
       ),
     );

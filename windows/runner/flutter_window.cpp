@@ -12,6 +12,7 @@
 
 #include "caption_pin.h"
 #include "flutter/generated_plugin_registrant.h"
+#include "window_placement.h"
 
 #ifndef DWMWA_WINDOW_CORNER_PREFERENCE
 #define DWMWA_WINDOW_CORNER_PREFERENCE 33
@@ -71,6 +72,25 @@ SIZE FitToBounds(SIZE size, LONG max_w, LONG max_h) {
   if (scale >= 1.0) return size;
   return {std::max<LONG>(1, static_cast<LONG>(std::lround(size.cx * scale))),
           std::max<LONG>(1, static_cast<LONG>(std::lround(size.cy * scale)))};
+}
+
+// 播放页全屏（window_manager setFullScreen）会把无边框窗口铺满整个显示器，
+// 这不是用户想要的普通窗口尺寸；此时不能覆盖保存的 normal bounds，否则退出
+// 全屏/关闭应用后，下次启动会恢复成全屏大小。
+bool CoversFullMonitor(HWND hwnd) {
+  RECT rect{};
+  if (!GetWindowRect(hwnd, &rect)) {
+    return false;
+  }
+  HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+  MONITORINFO info{};
+  info.cbSize = sizeof(info);
+  if (!monitor || !GetMonitorInfoW(monitor, &info)) {
+    return false;
+  }
+  return rect.left <= info.rcMonitor.left && rect.top <= info.rcMonitor.top &&
+         rect.right >= info.rcMonitor.right &&
+         rect.bottom >= info.rcMonitor.bottom;
 }
 }  // namespace
 
@@ -358,6 +378,12 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
 
+  // Remember the initial normal bounds so closing while maximized can still
+  // save a sensible restore rectangle.
+  if (GetWindowRect(GetHandle(), &normal_bounds_)) {
+    has_normal_bounds_ = true;
+  }
+
   RECT frame = GetClientArea();
 
   // The size here must match the window dimensions to avoid unnecessary surface
@@ -538,6 +564,38 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case WM_SIZE:
+      if (wparam == SIZE_MAXIMIZED) {
+        last_maximized_ = true;
+      } else if (wparam == SIZE_RESTORED && IsWindowVisible(hwnd) &&
+                 !IsIconic(hwnd) && !CoversFullMonitor(hwnd)) {
+        last_maximized_ = false;
+        RECT rect{};
+        if (GetWindowRect(hwnd, &rect)) {
+          normal_bounds_ = rect;
+          has_normal_bounds_ = true;
+        }
+      }
+      break;
+    case WM_MOVE:
+      if (IsWindowVisible(hwnd) && !IsZoomed(hwnd) && !IsIconic(hwnd) &&
+          !CoversFullMonitor(hwnd)) {
+        RECT rect{};
+        if (GetWindowRect(hwnd, &rect)) {
+          normal_bounds_ = rect;
+          has_normal_bounds_ = true;
+        }
+      }
+      break;
+    case WM_EXITSIZEMOVE:
+    case WM_CLOSE:
+      SaveWindowPlacement(hwnd);
+      break;
+    case WM_ENDSESSION:
+      if (wparam != 0) {
+        SaveWindowPlacement(hwnd);
+      }
+      break;
     case WM_THEMECHANGED:
     case WM_SETTINGCHANGE:
     case WM_DWMCOLORIZATIONCOLORCHANGED:
@@ -553,4 +611,18 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     UpdateCaptionPin(caption_pin_);
   }
   return result;
+}
+
+void FlutterWindow::SaveWindowPlacement(HWND hwnd) {
+  if (IsWindowVisible(hwnd) && !IsIconic(hwnd) && !IsZoomed(hwnd) &&
+      !CoversFullMonitor(hwnd)) {
+    RECT rect{};
+    if (GetWindowRect(hwnd, &rect)) {
+      normal_bounds_ = rect;
+      has_normal_bounds_ = true;
+    }
+  }
+  if (has_normal_bounds_) {
+    window_placement::SavePlacement(normal_bounds_, last_maximized_);
+  }
 }
